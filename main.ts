@@ -19,7 +19,7 @@ import { Cube, moveName } from './cube.mjs';
 import { solve } from './search.mjs';
 import { solveSixViews } from './views.mjs';
 
-const NODES_PER_VIEW = 5000000;
+const NODES_PER_VIEW = 10000000;
 const FALLBACK_NODES = 20000000;
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';

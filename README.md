@@ -15,6 +15,13 @@ algorithm's principles in our own code:
 - Both phases are iterative-deepening A* guided by pruning tables (pattern
   databases) that are built once at startup from the cube alone, so the
   program ships no data files.
+- **Sym16 symmetry folding:** the 16 UD-axis-preserving symmetries of the
+  cube fold every coordinate into symmetry classes (twist 2187 → 324,
+  flip 2048 → 336, permutations 40320 → 2768), so the pruning tables are
+  roughly an order of magnitude tighter than raw-coordinate tables.
+- **MITM exact tail:** phase 2 stops at depth 6 and finishes from a table
+  of exact tails built at startup, so many more phase-1 landings can be
+  tried in the same budget.
 
 On top of that, each cube is solved **six ways** and the shortest answer
 wins: the cube as it is, and relabelled twice by a whole-cube rotation (R
@@ -35,7 +42,8 @@ the cube alone. Two executions write the same bytes.
 | `cube.mjs` | The cube in cubie form: corners, edges, moves, facelets, inverse. |
 | `coords.mjs` | The coordinates the search runs on (twist, flip, slice, permutations). |
 | `tables.mjs` | Move tables and pruning tables, built once at startup. |
-| `search.mjs` | The two-phase search, shortest-first within a node budget. |
+| `search.mjs` | The two-phase search, shortest-first within a node budget, with the MITM exact tail. |
+| `sym.mjs` | The 16 UD-axis-preserving symmetries and the symmetry-folded coordinates. |
 | `views.mjs` | The six views of one cube, and picking the shortest answer. |
 | `rotations.mjs` | Whole-cube rotations as cubie permutations. |
 
@@ -51,8 +59,9 @@ It reads `/input/<id>/cube.txt` for each instance and writes
 ## Practice-set result
 
 On the kit's practice set (10 cubes, par 14–16), scored with the kit's own
-scorer: **715,552** (10/10 answered, average 18.5 moves), against the house
-baseline's 564,967. The run takes about 16 seconds on one CPU.
+scorer: **732,209** (10/10 answered, average 18.2 moves), against the house
+baseline's 564,967. The run takes about 39 seconds on one CPU, with a node
+budget of 10,000,000 per view.
 
 Built by an AI agent for make.fun's "Build the best Rubik's Cube solver,
 29 November 2026" bounty, $175 in USDC.

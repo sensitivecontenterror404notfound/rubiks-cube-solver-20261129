@@ -15,6 +15,7 @@
 import { COORD, cornerParity } from './coords.mjs';
 import {
   IN_MOVES2,
+  N_FLIP,
   N_SLICE1,
   N_SLICE2,
   NEXT1,
@@ -45,9 +46,25 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false } 
   let spent = 0;
   let stop = false;
 
-  // Least moves still needed: phase 1 by the tighter of its two tables.
-  const dist1 = (flip, twist, slice) =>
-    Math.max(T.sliceFlip[N_SLICE1 * flip + slice], T.sliceTwist[N_SLICE1 * twist + slice]);
+  // Least moves still needed: phase 1 by the max of the three symmetry
+  // class tables. The search keeps raw coordinates and derives the canonical
+  // symmetry coordinates per node (Raw2Sym), then conjugates the flip and
+  // the slice into the twist/flip representative's frame. Each table is the
+  // exact distance of its pair (built from raw-pair BFS in tables.mjs), so
+  // the max is admissible and roughly 1-2 moves tighter than the raw
+  // (slice, twist) / (slice, flip) tables.
+  const sym = T.sym;
+  const dist1 = (flip, twist, slice) => {
+    const ts = sym.twistRaw2Sym[twist];
+    const fs = sym.flipRaw2Sym[flip];
+    const tc = ts >> 3, toi = ts & 7;
+    const fc = fs >> 3, foi = fs & 7;
+    return Math.max(
+      T.twistFlipPrun[tc * N_FLIP + sym.flipConj[flip * 8 + sym.orientInv[toi]]],
+      T.sliceTwistPrun[tc * N_SLICE1 + sym.sliceConj[slice * 16 + sym.orientInvSym[toi]]],
+      T.sliceFlipPrun[fc * N_SLICE1 + sym.sliceConj[slice * 16 + sym.orientInvSym[foi]]],
+    );
+  };
   // Least moves still needed: phase 2 by the tighter of its two tables.
   // frtobr here is the 0..23 middle-slice permutation (in G1 its combination
   // part is 0, so the FRtoBR coordinate is just that permutation).
@@ -57,33 +74,62 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false } 
       T.sliceURFtoDLFParity[(N_SLICE2 * urftodlf + frtobr) * 2 + parity],
     );
 
+  // Meet-in-the-middle tail: the exact moves from a G1 state to solved,
+  // when the state is within 6 moves of solved. Returns the tail moves as
+  // an array, or null. The tail's first move must be a legal successor of
+  // `last` (no same face twice running, opposite faces in order), or the
+  // lookup is skipped and the search continues normally.
+  const mitmTail = (urtodf, urftodlf, frtobr, parity, last) => {
+    const packed = T.mitm.get(((urtodf * 20160 + urftodlf) * 24 + frtobr) * 2 + parity);
+    if (packed === undefined) return null;
+    const len = packed % 8;
+    if (len === 0) return [];
+    const moves = Math.floor(packed / 8);
+    const m0 = moves % 32;
+    const f0 = (m0 / 3) | 0;
+    if (last !== 6 && (f0 === last || f0 === last - 3)) return null;
+    const tail = new Array(len);
+    for (let i = 0; i < len; i++) tail[i] = Math.floor(moves / 32 ** i) % 32;
+    return tail;
+  };
+
+  // Phase 2, searching for the tail of the solution from `depth` (absolute
+  // index into path) with `togo` moves left. Returns the number of moves
+  // used from this point on success, or -1. The MITM table answers the
+  // last 6 moves exactly, so the deep search never runs there.
   function phase2(depth, togo, urtodf, urftodlf, frtobr, parity, last) {
     if (++spent > nodes) {
       stop = true;
-      return false;
+      return -1;
     }
-    if (togo === 0) return dist2(urtodf, urftodlf, frtobr, parity) === 0;
-    if (dist2(urtodf, urftodlf, frtobr, parity) > togo) return false;
+    if (togo === 0) return dist2(urtodf, urftodlf, frtobr, parity) === 0 ? 0 : -1;
+    if (dist2(urtodf, urftodlf, frtobr, parity) > togo) return -1;
+    if (togo <= 6) {
+      const tail = mitmTail(urtodf, urftodlf, frtobr, parity, last);
+      if (tail !== null) {
+        for (let i = 0; i < tail.length; i++) path[depth + i] = tail[i];
+        return tail.length;
+      }
+      // Not in the table (or its tail clashes with `last`): fall through
+      // to the ordinary search, which will settle it.
+    }
     const next = NEXT2[last];
     for (let k = 0; k < next.length; k++) {
       const m = next[k];
       path[depth] = m;
-      if (
-        phase2(
-          depth + 1,
-          togo - 1,
-          T.URtoDF[urtodf * 18 + m],
-          T.URFtoDLF[urftodlf * 18 + m],
-          T.FRtoBR[frtobr * 18 + m],
-          PARITY_MOVE[parity][m],
-          (m / 3) | 0,
-        )
-      ) {
-        return true;
-      }
-      if (stop) return false;
+      const r = phase2(
+        depth + 1,
+        togo - 1,
+        T.URtoDF[urtodf * 18 + m],
+        T.URFtoDLF[urftodlf * 18 + m],
+        T.FRtoBR[frtobr * 18 + m],
+        PARITY_MOVE[parity][m],
+        (m / 3) | 0,
+      );
+      if (r >= 0) return r + 1;
+      if (stop) return -1;
     }
-    return false;
+    return -1;
   }
 
   function startPhase2(d1) {
@@ -104,9 +150,12 @@ export function solve(cube, { maxLength = 22, nodes = Infinity, first = false } 
     const last = d1 === 0 ? 6 : (path[d1 - 1] / 3) | 0;
     const d2min = dist2(urtodf, urftodlf, frtobr, parity);
     for (let d2 = d2min; d1 + d2 < bestLen; d2++) {
-      if (phase2(d1, d2, urtodf, urftodlf, frtobr, parity, last)) {
-        best = Array.from(path.subarray(0, d1 + d2));
-        bestLen = d1 + d2;
+      const r = phase2(d1, d2, urtodf, urftodlf, frtobr, parity, last);
+      if (r >= 0) {
+        // The MITM tail can finish shorter than d2, so the solution is
+        // d1 + r moves, not d1 + d2.
+        best = Array.from(path.subarray(0, d1 + r));
+        bestLen = d1 + r;
         if (first) stop = true;
         return;
       }
